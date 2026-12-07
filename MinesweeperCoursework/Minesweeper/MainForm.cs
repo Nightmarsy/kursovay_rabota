@@ -1,67 +1,154 @@
-using System.Drawing;
 namespace Minesweeper;
+
 public sealed class MainForm : Form
 {
-    private readonly GameEngine _game=new(); private readonly ScoreManager _scores=new();
-    private readonly System.Windows.Forms.Timer _timer=new(){Interval=1000};
-    private readonly ComboBox _difficulty=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=120};
-    private readonly Label _time=new(){AutoSize=true,Text="Время: 00:00"};
-    private readonly Label _mines=new(){AutoSize=true}; private readonly Label _status=new(){AutoSize=true,Text="Найдите все мины!"};
-    private readonly TableLayoutPanel _board=new(){AutoSize=true,CellBorderStyle=TableLayoutPanelCellBorderStyle.Single};
-    private Button[,] _buttons=new Button[0,0]; private int _seconds;
+    private readonly GameEngine _game = new();
+    private readonly ScoreManager _scores = new();
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
+    private readonly ComboBox _difficulty = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
+    private readonly Label _time = new() { AutoSize = true, Text = "◷ 00:00" };
+    private readonly Label _mines = new() { AutoSize = true };
+    private readonly Label _status = new() { AutoSize = true, Text = "Откройте безопасные клетки" };
+    private readonly Panel _boardHost = new() { Dock = DockStyle.Fill, AutoScroll = true };
+    private HexBoard _board = null!;
+    private int _seconds;
+    private bool _darkTheme;
+
     public MainForm()
     {
-        Text="Сапёр";StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(420,360);BackColor=Color.LightGreen;
-        foreach(var d in DifficultyOption.All)_difficulty.Items.Add(d);_difficulty.SelectedIndex=0;
-        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,Padding=new Padding(8)};
-        bar.Controls.Add(new Label{Text="Сложность:",AutoSize=true,Padding=new Padding(0,7,0,0)});bar.Controls.Add(_difficulty);
-        var fresh=new Button{Text="Новая игра",AutoSize=true};fresh.Click+=(_,_)=>StartGame();bar.Controls.Add(fresh);
-        var records=new Button{Text="Рекорды",AutoSize=true};records.Click+=(_,_)=>ShowScores();bar.Controls.Add(records);bar.Controls.Add(_time);bar.Controls.Add(_mines);
-        var host=new Panel{Dock=DockStyle.Fill,AutoScroll=true,Padding=new Padding(12)};_board.Location=new Point(12,12);host.Controls.Add(_board);
-        var footer=new Panel{Dock=DockStyle.Bottom,Height=34,Padding=new Padding(8)};footer.Controls.Add(_status);
-        Controls.Add(host);Controls.Add(footer);Controls.Add(bar);
-        _difficulty.SelectedIndexChanged+=(_,_)=>StartGame();_timer.Tick+=(_,_)=>{_seconds++;UpdateCounters();};StartGame();
+        Text = "Сапёр";
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        ClientSize = new Size(1040, 740);
+        MinimumSize = MaximumSize = Size;
+        Font = new Font("Segoe UI", 10);
+        BackColor = Color.FromArgb(245, 247, 250);
+        ForeColor = Color.FromArgb(35, 43, 55);
+
+        foreach (DifficultyOption option in DifficultyOption.All) _difficulty.Items.Add(option);
+        _difficulty.SelectedIndex = 0;
+
+        var header = new Panel { Dock = DockStyle.Top, Height = 76, Padding = new Padding(18, 12, 18, 8) };
+        var title = new Label { Text = "САПЁР", Font = new Font("Segoe UI Semibold", 16), AutoSize = true, Location = new Point(18, 21) };
+        header.Controls.Add(title);
+
+        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 790, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 10, 0, 0) };
+        toolbar.Controls.Add(new Label { Text = "Уровень", AutoSize = true, Margin = new Padding(0, 9, 7, 0) });
+        toolbar.Controls.Add(_difficulty);
+        var newGame = MakeButton("Новая игра"); newGame.Click += (_, _) => StartGame(); toolbar.Controls.Add(newGame);
+        var scores = MakeButton("Рекорды"); scores.Click += (_, _) => ShowScores(); toolbar.Controls.Add(scores);
+        var theme = MakeButton("☾ Тема"); theme.Click += (_, _) => { _darkTheme = !_darkTheme; ApplyTheme(); }; toolbar.Controls.Add(theme);
+        toolbar.Controls.Add(_time);
+        toolbar.Controls.Add(_mines);
+        header.Controls.Add(toolbar);
+
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(20, 12, 12, 8) };
+        footer.Controls.Add(_status);
+        _boardHost.Padding = new Padding(12);
+        Controls.Add(_boardHost);
+        Controls.Add(footer);
+        Controls.Add(header);
+
+        _difficulty.SelectedIndexChanged += (_, _) => StartGame();
+        _timer.Tick += (_, _) => { _seconds++; UpdateCounters(); };
+        StartGame();
     }
+
+    private static Button MakeButton(string text) => new()
+    {
+        Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat,
+        BackColor = Color.White, ForeColor = Color.FromArgb(45, 55, 70),
+        Margin = new Padding(5, 0, 5, 0), Padding = new Padding(9, 5, 9, 5),
+        Cursor = Cursors.Hand
+    };
+
     private void StartGame()
     {
-        _timer.Stop();_seconds=0;_game.StartNewGame((DifficultyOption)_difficulty.SelectedItem!);_status.Text="Найдите все мины!";BuildBoard();UpdateBoard();UpdateCounters();
+        _timer.Stop();
+        _seconds = 0;
+        _game.StartNewGame((DifficultyOption)_difficulty.SelectedItem!);
+        _status.Text = "Откройте безопасные клетки · Shift + клик по числу — автофлажки";
+        _boardHost.Controls.Clear();
+        _board = new HexBoard(_game) { Location = new Point(12, 12) };
+        _board.CellAction += HandleCellAction;
+        _boardHost.Controls.Add(_board);
+        ApplyTheme();
+        UpdateCounters();
     }
-    private void BuildBoard()
+
+    private void HandleCellAction(int row, int col, MouseEventArgs e)
     {
-        _board.SuspendLayout();_board.Controls.Clear();int rows=_game.Difficulty.Rows,cols=_game.Difficulty.Columns;
-        _board.RowStyles.Clear();_board.ColumnStyles.Clear();_board.RowCount=rows;_board.ColumnCount=cols;_board.Width=cols*31+2;_board.Height=rows*31+2;_buttons=new Button[rows,cols];
-        for(int r=0;r<rows;r++){_board.RowStyles.Add(new RowStyle(SizeType.Absolute,31));for(int c=0;c<cols;c++){
-            if(r==0)_board.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,31));
-            var b=new Button{Dock=DockStyle.Fill,Margin=Padding.Empty,FlatStyle=FlatStyle.Flat,Font=new Font("Segoe UI",9,FontStyle.Bold),Tag=(r,c),BackColor=Color.LightSteelBlue,TabStop=false};
-            b.FlatAppearance.BorderColor=Color.SlateGray;b.MouseUp+=CellMouseUp;_buttons[r,c]=b;_board.Controls.Add(b,c,r);
-        }}_board.ResumeLayout();
-    }
-    private void CellMouseUp(object? sender,MouseEventArgs e)
-    {
-        if(sender is not Button b || b.Tag is not ValueTuple<int,int> pos)return;
-        if(e.Button==MouseButtons.Right)_game.ToggleFlag(pos.Item1,pos.Item2);
-        else if(e.Button==MouseButtons.Left){_game.Reveal(pos.Item1,pos.Item2);if(!_timer.Enabled&&!_game.IsGameOver)_timer.Start();}
-        UpdateBoard();UpdateCounters();CheckEnd();
-    }
-    private void UpdateBoard()
-    {
-        for(int r=0;r<_game.Difficulty.Rows;r++)for(int c=0;c<_game.Difficulty.Columns;c++){
-            var cell=_game.Cells[r,c];var b=_buttons[r,c];
-            if(cell.IsFlagged){b.Text="⚑";b.BackColor=Color.Khaki;}
-            else if(cell.IsRevealed){b.BackColor=Color.Gainsboro;b.Text=cell.IsMine?"✹":cell.AdjacentMines==0?"":cell.AdjacentMines.ToString();b.ForeColor=NumberColor(cell.AdjacentMines);}
-            else if(_game.IsGameOver&&cell.IsMine){b.Text="✹";b.BackColor=Color.MistyRose;}
-            else{b.Text="";b.BackColor=Color.LightSteelBlue;}
-            b.Enabled=!_game.IsGameOver;
+        if (_game.IsGameOver) return;
+        Cell cell = _game.Cells[row, col];
+        if (e.Button == MouseButtons.Right)
+            _game.ToggleFlag(row, col);
+        else if (e.Button == MouseButtons.Left)
+        {
+            if (cell.IsRevealed && (ModifierKeys & Keys.Shift) == Keys.Shift)
+                _game.AutoFlag(row, col);
+            else if (cell.IsRevealed)
+                _game.Chord(row, col);
+            else
+            {
+                _game.Reveal(row, col);
+                if (!_timer.Enabled && !_game.IsGameOver) _timer.Start();
+            }
         }
+        _board.Invalidate();
+        UpdateCounters();
+        CheckEnd();
     }
-    private static Color NumberColor(int n)=>n switch{1=>Color.Blue,2=>Color.Green,3=>Color.Red,4=>Color.DarkBlue,5=>Color.Maroon,6=>Color.Teal,7=>Color.Black,8=>Color.DimGray,_=>Color.Black};
-    private void UpdateCounters(){_time.Text=$"Время: {_seconds/60:00}:{_seconds%60:00}";_mines.Text=$"Мины: {_game.Difficulty.Mines-_game.FlagsCount}";}
+
+    private void UpdateCounters()
+    {
+        _time.Text = $"◷  {_seconds / 60:00}:{_seconds % 60:00}";
+        _mines.Text = $"✹  {_game.Difficulty.Mines - _game.FlagsCount}";
+    }
+
     private void CheckEnd()
     {
-        if(!_game.IsGameOver)return;_timer.Stop();
-        if(_game.IsWon){bool record=_scores.TryRegisterScore(_game.Difficulty.Name,_seconds);_status.Text=record?"Победа! Новый рекорд!":"Победа!";MessageBox.Show($"Победа! Время: {_seconds/60:00}:{_seconds%60:00}"+(record?"\nНовый рекорд!":""),"Игра завершена",MessageBoxButtons.OK,MessageBoxIcon.Information);}
-        else{_status.Text="Поражение. Вы открыли мину.";MessageBox.Show("Вы попали на мину. Попробуйте ещё раз!","Поражение",MessageBoxButtons.OK,MessageBoxIcon.Warning);}UpdateBoard();
+        if (!_game.IsGameOver) return;
+        _timer.Stop();
+        if (_game.IsWon)
+        {
+            bool record = _scores.TryRegisterScore(_game.Difficulty.Name, _seconds);
+            _status.Text = record ? "Победа · новый рекорд!" : "Победа! Все безопасные клетки открыты.";
+            _board.PlayEndAnimation(true);
+        }
+        else
+        {
+            _status.Text = "Игра окончена · вы нашли мину";
+            _board.PlayEndAnimation(false);
+        }
+        UpdateCounters();
     }
-    private void ShowScores(){var all=_scores.GetScores();string text=all.Count==0?"Рекордов пока нет.":string.Join(Environment.NewLine,all.Select(s=>$"{s.Difficulty}: {s.FormattedTime} ({s.AchievedAt:g})"));MessageBox.Show(text,"Таблица рекордов",MessageBoxButtons.OK,MessageBoxIcon.Information);}
-    protected override void OnFormClosed(FormClosedEventArgs e){_timer.Stop();_timer.Dispose();base.OnFormClosed(e);}
+
+    private void ShowScores()
+    {
+        using var form = new RecordsForm(_scores.GetScores(), _darkTheme);
+        form.ShowDialog(this);
+    }
+
+    private void ApplyTheme()
+    {
+        Color background = _darkTheme ? Color.FromArgb(21, 25, 33) : Color.FromArgb(245, 247, 250);
+        Color foreground = _darkTheme ? Color.FromArgb(235, 239, 245) : Color.FromArgb(35, 43, 55);
+        BackColor = background;
+        ForeColor = foreground;
+        foreach (Control control in Controls)
+        {
+            control.BackColor = background;
+            control.ForeColor = foreground;
+        }
+        _boardHost.BackColor = background;
+        _board?.SetTheme(_darkTheme);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _timer.Stop();
+        _timer.Dispose();
+        base.OnFormClosed(e);
+    }
 }
