@@ -4,7 +4,8 @@ namespace Minesweeper;
 
 public sealed class HexBoard : Control
 {
-    private const float Radius = 19f;
+    private float _radius = 19f;
+    private float Radius => _radius;
     private readonly GameEngine _game;
     private bool _darkTheme;
     private readonly System.Windows.Forms.Timer _animationTimer = new() { Interval = 35 };
@@ -48,6 +49,12 @@ public sealed class HexBoard : Control
         _darkTheme = dark;
         BackColor = dark ? Color.FromArgb(21, 25, 33) : Color.FromArgb(245, 247, 250);
         Invalidate();
+    }
+
+    public void SetCellRadius(float radius)
+    {
+        _radius = Math.Clamp(radius, 8f, 19f);
+        UpdateBoardSize();
     }
 
     public void UpdateBoardSize()
@@ -165,7 +172,7 @@ public sealed class HexBoard : Control
         6 + Radius + col * Radius * 1.5f,
         6 + Radius * 0.8660254f + row * Radius * 1.7320508f + (col % 2) * Radius * 0.8660254f);
 
-    private static PointF[] Hexagon(PointF center)
+    private PointF[] Hexagon(PointF center)
     {
         var points = new PointF[6];
         for (int i = 0; i < 6; i++)
